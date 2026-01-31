@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>CS Mini FPS – Bot Shooting</title>
+<style>
+body{margin:0;overflow:hidden;background:#000}
+#cross{
+ position:fixed;top:50%;left:50%;
+ width:6px;height:6px;margin:-3px;
+ border:1px solid white;border-radius:50%
+}
+#hud{
+ position:fixed;bottom:10px;left:10px;
+ color:#0f0;font-family:monospace;
+ background:rgba(0,0,0,.4);padding:6px
+}
+</style>
+</head>
+<body>
+<div id="cross"></div>
+<div id="hud">HP: <span id="hp">100</span></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
+<script>
+/* SCENE */
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x87aacc);
+scene.fog=new THREE.Fog(0x87aacc,40,180);
+
+/* CAMERA */
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,300);
+camera.position.set(-20,1.7,0);
+
+/* RENDER */
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+/* LIGHT */
+scene.add(new THREE.HemisphereLight(0xffffff,0x444444,.8));
+const sun=new THREE.DirectionalLight(0xffffff,1);
+sun.position.set(60,80,20);
+scene.add(sun);
+
+/* FLOOR */
+const floor=new THREE.Mesh(
+ new THREE.PlaneGeometry(400,400),
+ new THREE.MeshStandardMaterial({color:0x3a3a3a})
+);
+floor.rotation.x=-Math.PI/2;
+scene.add(floor);
+
+/* WALLS */
+const walls=[];
+const wallMat=new THREE.MeshStandardMaterial({color:0x8a8a8a});
+function wall(x,z,w,d,h=5){
+ const m=new THREE.Mesh(
+  new THREE.BoxGeometry(w,h,d),wallMat
+ );
+ m.position.set(x,h/2,z);
+ scene.add(m); walls.push(m);
+}
+wall(0,-60,120,2); wall(0,60,120,2);
+wall(-60,0,2,120); wall(60,0,2,120);
+wall(0,0,40,2);
+
+/* GUN (PLAYER) */
+const gun=new THREE.Mesh(
+ new THREE.BoxGeometry(.3,.2,1),
+ new THREE.MeshStandardMaterial({color:0x111111})
+);
+gun.position.set(.4,-.4,-1);
+camera.add(gun);
+scene.add(camera);
+
+/* INPUT */
+const keys={};
+document.addEventListener("keydown",e=>keys[e.code]=true);
+document.addEventListener("keyup",e=>keys[e.code]=false);
+renderer.domElement.onclick=()=>renderer.domElement.requestPointerLock();
+
+/* LOOK */
+let yaw=0,pitch=0;
+document.addEventListener("mousemove",e=>{
+ if(document.pointerLockElement){
+  yaw-=e.movementX*0.002;
+  pitch-=e.movementY*0.002;
+  pitch=Math.max(-1.4,Math.min(1.4,pitch));
+ }
+});
+
+/* PLAYER BULLETS */
+const bullets=[];
+function shoot(){
+ const b=new THREE.Mesh(
+  new THREE.SphereGeometry(.05,8,8),
+  new THREE.MeshBasicMaterial({color:0xffff00})
+ );
+ b.position.copy(camera.position);
+ const dir=new THREE.Vector3();
+ camera.getWorldDirection(dir);
+ b.userData.vel=dir.multiplyScalar(1);
+ scene.add(b); bullets.push(b);
+}
+document.addEventListener("mousedown",shoot);
+
+/* BOT */
+let bots=[];
+function spawnBot(x,z){
+ const b=new THREE.Mesh(
+  new THREE.CapsuleGeometry(.4,1.2,4,8),
+  new THREE.MeshStandardMaterial({color:0xaa0000})
+ );
+ b.position.set(x,1,z);
+ b.userData.cooldown=0;
+ scene.add(b); bots.push(b);
+}
+spawnBot(30,0);
+spawnBot(0,30);
+
+/* BOT BULLETS */
+const botBullets=[];
+
+/* PLAYER */
+let hp=100;
+const hpUI=document.getElementById("hp");
+
+/* MOVE */
+const velocity=new THREE.Vector3();
+function animate(){
+ requestAnimationFrame(animate);
+
+ camera.rotation.set(pitch,yaw,0,"YXZ");
+
+ const dir=new THREE.Vector3();
+ camera.getWorldDirection(dir); dir.y=0; dir.normalize();
+ const right=new THREE.Vector3().crossVectors(camera.up,dir).normalize();
+
+ if(keys.KeyW) velocity.addScaledVector(dir,.04);
+ if(keys.KeyS) velocity.addScaledVector(dir,-.04);
+ if(keys.KeyA) velocity.addScaledVector(right,.04);
+ if(keys.KeyD) velocity.addScaledVector(right,-.04);
+
+ velocity.multiplyScalar(.85);
+ camera.position.add(velocity);
+
+ /* PLAYER BULLETS */
+ bullets.forEach((b,i)=>{
+  b.position.add(b.userData.vel);
+  bots.forEach((bot,j)=>{
+   if(b.position.distanceTo(bot.position)<.6){
+    scene.remove(bot); bots.splice(j,1);
+   }
+  });
+ });
+
+ /* BOT AI + SHOOT */
+ bots.forEach(bot=>{
+  const d=camera.position.clone().sub(bot.position);
+  const dist=d.length();
+
+  if(dist<18){
+   d.normalize();
+   bot.position.addScaledVector(d,.03);
+
+   bot.userData.cooldown--;
+   if(bot.userData.cooldown<=0){
+    bot.userData.cooldown=60;
+    const bb=new THREE.Mesh(
+     new THREE.SphereGeometry(.05,8,8),
+     new THREE.MeshBasicMaterial({color:0xffaa00})
+    );
+    bb.position.copy(bot.position);
+    bb.userData.vel=d.clone().multiplyScalar(.6);
+    scene.add(bb); botBullets.push(bb);
+   }
+  }
+ });
+
+ /* BOT BULLETS HIT */
+ botBullets.forEach((b,i)=>{
+  b.position.add(b.userData.vel);
+  if(b.position.distanceTo(camera.position)<1){
+   scene.remove(b);
+   botBullets.splice(i,1);
+   hp-=10; hpUI.textContent=hp;
+   if(hp<=0){
+    alert("ÖLDÜN");
+    location.reload();
+   }
+  }
+ });
+
+ renderer.render(scene,camera);
+}
+animate();
+
+onresize=()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+};
+</script>
+</body>
+</html>
